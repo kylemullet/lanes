@@ -290,6 +290,88 @@ a nested epic) shows `in-progress` with the lanes doing the work (`▶ lane LANE
 roll-up line. Each lane names the epics its issues sit under, and the doctor's claim line names the claim's epic.
 Nothing is written to the epic's file, so the state cannot go stale when the lane lands.
 
+## The backlog editor
+
+The view above is read-only. `backlog_edit.py` serves the same issues as an editable table on
+`http://127.0.0.1:8097/`, and `backlog_import.py` brings an existing backlog in from another
+tool. Both are stdlib-only and use the plugin's own reader, numbering and `--check`, so what
+they write is what `backlog_new.py` would have written.
+
+### 1. Set up lanes and your projects
+
+Run `/lanes:init` in the repository, then set `backlog.projects` in `.claude/lanes/config.toml`
+to the ID prefixes you want (`["APP", "WEB", "OPS"]`). Every imported or edited issue belongs to
+one of them. `backlog.types` and `backlog.priorities` are the other lists values are checked
+against.
+
+### 2. Import your existing backlog
+
+Export it as CSV (Jira, Linear, GitHub Projects, Asana, Notion and spreadsheets all
+can) or keep it as a Markdown checklist, and preview the import first. It previews by default
+and writes nothing:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/lanes.sh" backlog_import.py ~/Downloads/export.csv --project APP
+```
+
+The preview lists every issue it would mint, every value it had to map (`P1` -> `high`,
+`Won't Fix` -> closed `wont-do`, `Task` -> `story`) and every row it cannot place. A row with an
+unknown project, status, type or priority stops the whole import until you fix it in the file or
+add the value to the config. When the preview looks right, mint them:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/lanes.sh" backlog_import.py ~/Downloads/export.csv --project APP --write
+```
+
+- **CSV.** One row per issue under a header row. Columns are matched by name, case-insensitively,
+  with the usual aliases: `title` (`summary`, `name`), `context` (`description`, `body`),
+  `project`, `type`, `priority`, `status` (`state`), `assignee` (`owner`), `due` (`YYYY-MM-DD`)
+  and `blocked_on` (`blocked by`). Only a title is required, and `--project` fills in a missing
+  project.
+- **Markdown.** Each top-level list item is an issue (`- [x]` imports as closed, done). Lines
+  indented under it become its Context, and a heading that names a project (`## WEB`) sets the
+  project for the items below it.
+- **What it never imports:** `in-progress` and `verified`. In lanes those are a lane's claim and
+  a landing, so an in-progress row becomes `open` and a verified one `closed`. An assignee who
+  is not one of your operators gets the default assignee, and the old name goes into the
+  Context.
+
+Each issue takes the next free number in its project, past every ID git has seen. The import runs
+`--check` over what it wrote and removes all of it if the check fails. It commits nothing:
+review with `git status`, then commit the backlog folder.
+
+### 3. Run the editor
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/lanes.sh" backlog_edit.py                # http://127.0.0.1:8097/
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/lanes.sh" backlog_edit.py --port 9000
+```
+
+Run it from anywhere inside the repository, or pass `--root <repo>`, and leave it running while
+you use the page. Outside Claude Code, `${CLAUDE_PLUGIN_ROOT}` is not set: use the installed
+plugin's folder (`~/.claude/plugins/cache/<marketplace>/lanes/<version>`), or a clone of this
+repository, `python3 <clone>/scripts/backlog_edit.py --root <repo>`.
+
+- **Edit in place.** Each cell is a dropdown or a text field: title, type, priority, status,
+  resolution, assignee, due date and blocked-on (which suggests open issues as you type). The
+  arrow beside an ID opens the issue's Context. A change rewrites only the lines it touches and
+  runs `--check`. If the check fails, the file is put back and the page says why.
+- **New issues and moves.** **+ New issue** mints with the plugin's numbering. Changing a row's
+  project moves the issue: it takes the next free number there and every mention of the old ID
+  in the backlog is rewritten.
+- **Work done by hand.** Setting `in-progress` on a task you are doing yourself writes a
+  `WORKTREE PENDING` claim marker tagged `by hand in the backlog editor`. Sessions route around
+  it and never call it stale, and setting any other status removes it again.
+- **What it will not do.** It does not edit a lane's `in-progress` issue (another session's
+  claim) or a `verified` one, and it never sets `verified`. It commits nothing: review with
+  `git diff`, then commit the backlog folder.
+- **It follows other writers.** Every 2 seconds, while the tab is in front, the page picks up
+  changes Claude, another session or a hand edit made, without re-sorting the rows you are
+  looking at.
+
+It always edits the main clone's backlog, even when started from a worktree, because that is
+the copy backlog changes are committed from.
+
 ## Configuration
 
 `.claude/lanes/config.toml`, **tracked in git** so every operator and machine reads the same
@@ -419,7 +501,7 @@ lanes/
 ├── hooks/hooks.json    the position guard (PreToolUse on the edit tools)
 ├── commands/           init.md, doctor.md, claim.md, new.md, split.md
 ├── skills/             session-startup, worktree-increment, session-closeout (+ references/incidents.md)
-├── scripts/            lanes_config.py (loader), lanes_init.py, lanes_doctor.py, backlog_index.py, backlog_new.py, backlog_split.py, lanes_claim.py, lanes_land.py, lanes_pull.py, push_guard.py, guard_position.py, guard_commit.py, view_hooks.py, release_tag.py, status_lines.py, lanes_brief.py, _console.py
+├── scripts/            lanes_config.py (loader), lanes_init.py, lanes_doctor.py, backlog_index.py, backlog_new.py, backlog_split.py, backlog_edit.py, backlog_import.py, lanes_claim.py, lanes_land.py, lanes_pull.py, push_guard.py, guard_position.py, guard_commit.py, view_hooks.py, release_tag.py, status_lines.py, lanes_brief.py, _console.py
 ├── templates/          config.toml + the three extension-point stubs + backlog-README.md
 ├── tests/              pytest, builds throwaway repos
 ├── CHANGELOG.md · LICENSE · README.md
@@ -500,7 +582,8 @@ way as the rest of the backlog.
 credentials. There are two destinations:
 
 - **Your repository's `origin`.** The scripts fetch from it: the pull (`lanes_pull.py`), issue
-  numbering (`backlog_new.py`, `backlog_split.py`), the claim, the close (`backlog_index.py
+  numbering (`backlog_new.py`, `backlog_split.py`, and a new issue or a project move in
+  `backlog_edit.py`, an import in `backlog_import.py`), the claim, the close (`backlog_index.py
   --backfill`) and the landing. They push to it: a claim or a backlog-only commit to the main
   branch (`lanes_claim.py`, `push_guard.py`), a lane's topic branch, and a landing
   (`lanes_land.py`, `<branch>:<main branch>`). After a landing it deletes the topic branch on
@@ -551,6 +634,13 @@ After a landing reads back from `origin`, `lanes_land.py` removes the lane's wor
 its local branch. The close and the pull work in temporary worktrees and directories that they
 delete when they finish. `backlog_index.py --serve` serves the view on `127.0.0.1` only. It is
 off by default and is used only when `backlog.view_mode = "serve"` is set.
+
+`backlog_edit.py` runs only when you start it. It serves on `127.0.0.1` only, answers only
+requests addressed to that host, and takes a write only with the token it printed into its own
+page, so another website open in your browser cannot change your backlog through it. It writes
+issue files in the backlog folder and regenerates the backlog view, like every script that writes
+the backlog, and a hand claim it writes records the issue's assignee. `backlog_import.py` reads
+the one file you name and does the same. Neither commits or pushes.
 
 ## License
 

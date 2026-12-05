@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased — an editable backlog page, and an importer for an existing backlog
+
+- **`backlog_edit.py`: the backlog as an editable table** on `127.0.0.1:8097`. Title, type,
+  priority, status, resolution, assignee, due date, blocked-on and the Context section are edited
+  in place; each change rewrites only the lines it touches and runs `--check`, and a change that
+  fails it is put back. **+ New issue** mints with `backlog_new.py`'s numbering, and changing a
+  row's project moves the issue to the next free number there and rewrites every mention of the
+  old ID. The page follows writes made elsewhere every 2 seconds without re-sorting, and it waits
+  while a cell is being edited.
+- **A task done by hand can be in-progress.** Setting the status writes a `WORKTREE PENDING`
+  claim marker tagged `by hand in the backlog editor`, which every reader treats as live with no
+  worktree to show; another status removes it. A lane's own claim and a `verified` issue stay
+  read-only, and `verified` is never offered.
+- **`backlog_import.py`: a CSV export or a Markdown checklist into issues.** It previews by
+  default and mints with `--write`. Common column names and values from other trackers map onto
+  the lanes vocabulary (`P1` -> `high`, `Won't Fix` -> closed `wont-do`), and a value it cannot
+  map stops the import with the row named. In-progress and verified rows import as `open` and
+  `closed`. It runs `--check` over what it wrote and removes all of it on a failure.
+- Neither commits or pushes, and each fetches `origin` only to number a new issue. The editor
+  listens on `127.0.0.1` only and takes a write only with its page's token. The README's Privacy
+  section says so, and its new "The backlog editor" section walks through import and setup.
+
 ## 0.4.81 — a decision that is the operator's is an entry on the issue, and a lane does not land past an open one (2026-11-29)
 
 - **A decision point is an entry, not an issue and not an aside** (LANES-88). A lane's landing
